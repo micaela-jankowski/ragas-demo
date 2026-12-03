@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Installs a pinned, checksum-verified uv, installs the Python dependencies,
-# and runs the no-key smoke check.
+# and runs the given script (default: the no-key smoke check).
 set -euo pipefail
+
+# Turn off Ragas's anonymous usage telemetry.
+export RAGAS_DO_NOT_TRACK=true
 
 UV_VERSION="0.13.12"
 case "$(uname -m)" in
@@ -22,11 +25,14 @@ uv --version
 echo "--- :python: Installing dependencies"
 export UV_PYTHON=3.12
 if [[ -f uv.lock ]]; then
-  uv sync --locked
+  # TEMPORARY: updating uv.lock to add anthropic. Restore `uv sync --locked`
+  # once the updated uv.lock from this build is committed.
+  uv sync
 else
   echo "No uv.lock yet: resolving and writing one (download it from this build's artifacts and commit it)"
   uv sync
 fi
 
-echo "+++ :test_tube: Smoke check"
-uv run python evals/smoke.py
+script="${1:-evals/smoke.py}"
+echo "+++ :test_tube: Running ${script}"
+uv run python "${script}"

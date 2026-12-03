@@ -1,7 +1,20 @@
-# No-key smoke pipeline: no secrets and no Test Engine upload yet.
+# Free smoke check, then one paid Claude check that only runs after someone
+# clicks Unblock. No Test Engine upload yet.
 steps:
   - label: ":test_tube: Smoke check (no API keys)"
     command: .buildkite/run-evals.sh
+    # Cancels the job (and the eval process it started) if it runs too long,
+    # so a hung or looping run can't keep making API calls.
+    timeout_in_minutes: 10
     artifact_paths:
       - "results/**/*"
       - "uv.lock"
+
+  - block: ":moneybag: Run the paid Claude check?"
+    prompt: "Makes about 3 Claude Haiku calls for one question."
+
+  - label: ":robot_face: Claude judge: 1 question"
+    command: .buildkite/run-evals.sh evals/try_claude.py
+    timeout_in_minutes: 5
+    secrets:
+      - ANTHROPIC_API_KEY

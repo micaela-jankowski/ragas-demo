@@ -5,6 +5,7 @@ description = "Ragas judge evals running in Buildkite"
 requires-python = ">=3.12"
 dependencies = [
   "ragas==0.4.4",
+  "anthropic",
   "openai",
   "pyyaml",
 ]
