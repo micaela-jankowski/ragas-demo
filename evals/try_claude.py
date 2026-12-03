@@ -13,6 +13,9 @@ from ragas.llms import llm_factory
 from ragas.metrics.collections import Faithfulness
 
 MODEL = "claude-haiku-5-5"
+# Haiku 5.5 thinks by default, and thinking counts toward max_tokens, so it can
+# use up the budget before the answer or the judge's JSON is complete.
+NO_THINKING = {"type": "disabled"}
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM = (
     "You are an upgrade assistant for plant engineers. Answer the question using only "
@@ -32,7 +35,8 @@ async def main() -> None:
     context = "\n\n".join(docs)
     msg = await client.messages.create(
         model=MODEL,
-        max_tokens=300,
+        max_tokens=400,
+        thinking=NO_THINKING,
         system=SYSTEM,
         messages=[{"role": "user", "content": f"Context:\n{context}\n\nQuestion: {q['question']}"}],
     )
@@ -40,7 +44,7 @@ async def main() -> None:
     print(f"Question: {q['question']}\n\nAnswer:\n{answer}\n")
     print(f"Assistant call: {msg.usage.input_tokens} input / {msg.usage.output_tokens} output tokens")
 
-    judge = llm_factory(MODEL, provider="anthropic", client=client)
+    judge = llm_factory(MODEL, provider="anthropic", client=client, thinking=NO_THINKING)
     result = await Faithfulness(llm=judge).ascore(
         user_input=q["question"], response=answer, retrieved_contexts=docs
     )
