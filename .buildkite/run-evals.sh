@@ -25,9 +25,7 @@ uv --version
 echo "--- :python: Installing dependencies"
 export UV_PYTHON=3.12
 if [[ -f uv.lock ]]; then
-  # TEMPORARY: updating uv.lock to add anthropic. Restore `uv sync --locked`
-  # once the updated uv.lock from this build is committed.
-  uv sync
+  uv sync --locked
 else
   echo "No uv.lock yet: resolving and writing one (download it from this build's artifacts and commit it)"
   uv sync
