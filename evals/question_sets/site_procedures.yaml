@@ -1,0 +1,33 @@
+# Questions Line 3 operations asks about running the upgrade on site.
+# Same format as upgrade_impact.yaml.
+name: site_procedures
+owner: line3-ops
+
+questions:
+  - id: maintenance-window
+    question: When are we allowed to upgrade the Line 3 gateways?
+    reference: >-
+      Only during the Line 3 maintenance window, Sunday 02:00–06:00 plant local time.
+    must_mention: ["Sunday", "02:00", "06:00"]
+
+  - id: rollback-decision
+    question: When do we have to decide whether to roll back the Line 3 upgrade?
+    reference: >-
+      The go/no-go rollback decision is at 05:00. If the upgraded gateways are not
+      validated by then, roll back.
+    must_mention: ["05:00"]
+
+  - id: upgrade-approvals
+    question: Who has to approve the Line 3 gateway upgrade before it starts?
+    reference: >-
+      Both the controls lead and the Line 3 production supervisor sign off before the
+      upgrade starts.
+    must_mention: ["controls lead", "production supervisor"]
+
+  - id: rollback-steps
+    question: How do we roll back a Line 3 gateway if the upgrade goes wrong?
+    reference: >-
+      Stop the upgraded gateway, reinstall the previous Ignition version, and restore the
+      gateway backup (.gwbk) taken before the upgrade. Then confirm the HMI panels can write
+      setpoints and notify the production supervisor.
+    must_mention: [".gwbk"]

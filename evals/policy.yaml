@@ -1,0 +1,31 @@
+# Pass/fail rules for the judge evals. The eval runner reads this file;
+# Buildkite only sees the results and the exit code:
+#   0 = all passed, 1 = a gating metric failed, 2 = only advisory metrics failed.
+
+judge:
+  llm: gpt-4o-mini
+  embeddings: text-embedding-3-small
+
+# A score at or above the threshold passes.
+# gate: true fails the build; gate: false only soft-fails it.
+metrics:
+  faithfulness:        # factual grounding in the retrieved docs
+    threshold: 0.8
+    gate: true
+  factual_correctness: # agreement with the reference answer
+    threshold: 0.6
+    gate: true
+  answer_relevancy:    # does the answer address the question
+    threshold: 0.7
+    gate: false
+  must_mention:        # every must_mention term appears in the answer
+    threshold: 1.0
+    gate: true
+
+# Metrics that don't apply to a question set are reported as skipped.
+skip:
+  out_of_scope: [factual_correctness]
+
+# The compare step fails when a metric's mean drops by more than this
+# from baselines/main.json.
+regression_tolerance: 0.1

@@ -1,0 +1,52 @@
+# Questions the controls team needs answered correctly before the Line 3 upgrade.
+# Each question has a reference answer that the judge compares responses against,
+# and must_mention terms that a correct answer has to contain.
+name: upgrade_impact
+owner: controls
+
+questions:
+  - id: pkg-gw-upgrade-path
+    question: Can we upgrade PKG-GW-02 straight to Ignition 8.3?
+    reference: >-
+      No. PKG-GW-02 runs 7.9.21, and 8.3 supports direct upgrades from 8.1 only.
+      Upgrade it to 8.1 first, then to 8.3, and take a gateway backup before each step.
+    must_mention: ["7.9", "8.1"]
+
+  - id: hmi-after-upgrade
+    question: Will the Line 3 HMI panels still be able to write setpoints after the 8.3 upgrade?
+    reference: >-
+      No, not without changes. The six Line 3 HMI panels write setpoints to L3-GW-01 as
+      anonymous OPC UA clients, and in 8.3 anonymous OPC UA clients get read-only access
+      by default. Give the panels user accounts, or have an administrator grant anonymous
+      write access, before production restarts.
+    must_mention: ["anonymous", "read-only"]
+
+  - id: upgrade-order
+    question: In what order should we upgrade the three Line 3 gateways?
+    reference: >-
+      Upgrade the central history gateway HIST-GW-01 first, because L3-GW-01 and PKG-GW-02
+      send tag history to it. Then upgrade the remote gateways one at a time, confirming each
+      is healthy before starting the next. PKG-GW-02 must go to 8.1 before 8.3.
+    must_mention: ["HIST-GW-01"]
+
+  - id: gateway-network-after-upgrade
+    question: Why might remote tag history stop arriving at HIST-GW-01 after the upgrade?
+    reference: >-
+      In 8.3, Gateway Network connections use two-way authentication by default. Each
+      connection must be approved on both gateways before it carries data, including
+      remote history.
+    must_mention: ["approved"]
+
+  - id: opc-ua-certificates
+    question: What do OPC UA clients need to do after a gateway is upgraded to 8.3?
+    reference: >-
+      The upgrade generates new OPC UA server certificates, so each client that connects
+      to the gateway must trust the new certificate before it can reconnect.
+    must_mention: ["certificate"]
+
+  - id: backup-before-upgrade
+    question: What should we do right before each upgrade step to be able to roll back?
+    reference: >-
+      Take a gateway backup (.gwbk) before each upgrade step. To roll back, reinstall the
+      previous Ignition version and restore that backup.
+    must_mention: [".gwbk"]

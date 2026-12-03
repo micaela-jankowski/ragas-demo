@@ -1,0 +1,7 @@
+# No-key smoke pipeline: no secrets and no Test Engine upload yet.
+steps:
+  - label: ":test_tube: Smoke check (no API keys)"
+    command: .buildkite/run-evals.sh
+    artifact_paths:
+      - "results/**/*"
+      - "uv.lock"
