@@ -3,8 +3,7 @@
 #   0 = all passed, 1 = a gating metric failed, 2 = only advisory metrics failed.
 
 judge:
-  llm: gpt-4o-mini
-  embeddings: text-embedding-3-small
+  llm: claude-haiku-5-5
 
 # A score at or above the threshold passes.
 # gate: true fails the build; gate: false only soft-fails it.
@@ -15,9 +14,6 @@ metrics:
   factual_correctness: # agreement with the reference answer
     threshold: 0.6
     gate: true
-  answer_relevancy:    # does the answer address the question
-    threshold: 0.7
-    gate: false
   must_mention:        # every must_mention term appears in the answer
     threshold: 1.0
     gate: true

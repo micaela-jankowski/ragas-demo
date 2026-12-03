@@ -12,11 +12,12 @@ from anthropic import AsyncAnthropic
 from ragas.llms import llm_factory
 from ragas.metrics.collections import Faithfulness
 
-MODEL = "claude-haiku-5-5"
+ROOT = Path(__file__).resolve().parent.parent
+POLICY = yaml.safe_load((ROOT / "evals" / "policy.yaml").read_text())
+MODEL = POLICY["judge"]["llm"]  # also used for the assistant in this test
 # Haiku 5.5 thinks by default, and thinking counts toward max_tokens, so it can
 # use up the budget before the answer or the judge's JSON is complete.
 NO_THINKING = {"type": "disabled"}
-ROOT = Path(__file__).resolve().parent.parent
 SYSTEM = (
     "You are an upgrade assistant for plant engineers. Answer the question using only "
     'the context below. If the context does not contain the answer, reply exactly "I don\'t know." '
@@ -45,10 +46,15 @@ async def main() -> None:
     print(f"Assistant call: {msg.usage.input_tokens} input / {msg.usage.output_tokens} output tokens")
 
     judge = llm_factory(MODEL, provider="anthropic", client=client, thinking=NO_THINKING)
-    result = await Faithfulness(llm=judge).ascore(
-        user_input=q["question"], response=answer, retrieved_contexts=docs
-    )
-    print(f"Faithfulness (judged by {MODEL}): {result.value}")
+    # Same two judge calls Faithfulness.ascore makes (ragas 0.4.4), run step by
+    # step so we can print which statements the judge accepted or rejected.
+    metric = Faithfulness(llm=judge)
+    statements = await metric._create_statements(q["question"], answer)
+    verdicts = await metric._create_verdicts(statements, "\n".join(docs))
+    print("Judge verdicts (1 = supported by the docs, 0 = not):")
+    for v in verdicts.statements:
+        print(f"  [{v.verdict}] {v.statement}\n      reason: {v.reason}")
+    print(f"Faithfulness (judged by {MODEL}): {metric._compute_score(verdicts)}")
     print("Judge token usage isn't counted here; see Usage in the Claude Console.")
 
 
