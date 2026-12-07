@@ -39,14 +39,14 @@ questions:
     must_mention: ["approved"]
 
   - id: opc-ua-certificates
-    question: What do OPC UA clients need to do after a gateway is upgraded to 8.3?
+    question: What do OPC UA clients need to do about certificates after a gateway is upgraded to 8.3?
     reference: >-
       The upgrade generates new OPC UA server certificates, so OPC UA clients must trust
       the new certificate before they can reconnect.
     must_mention: ["certificate"]
 
   - id: backup-before-upgrade
-    question: What should we do right before each upgrade step to be able to roll back?
+    question: What should we do right before each upgrade step?
     reference: >-
       Take a gateway backup (.gwbk) before each upgrade step.
     must_mention: [".gwbk"]
