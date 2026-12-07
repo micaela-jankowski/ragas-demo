@@ -13,16 +13,21 @@ metrics:
   faithfulness:        # factual grounding in the retrieved docs
     threshold: 0.8
     gate: true
-  factual_correctness: # agreement with the reference answer
+  factual_recall:      # covers the facts in the reference answer
+    mode: recall
     threshold: 0.6
     gate: true
+  factual_precision:   # adds nothing beyond the reference answer (true extras
+    mode: precision    # are fine, so this only warns; faithfulness catches made-up facts)
+    threshold: 0.6
+    gate: false
   must_mention:        # every must_mention term appears in the answer
     threshold: 1.0
     gate: true
 
 # Metrics that don't apply to a question set are reported as skipped.
 skip:
-  out_of_scope: [factual_correctness]
+  out_of_scope: [factual_recall, factual_precision]
 
 # The compare step fails when a metric's mean drops by more than this
 # from baselines/main.json.
