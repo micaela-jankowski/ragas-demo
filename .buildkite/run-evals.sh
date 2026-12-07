@@ -24,6 +24,8 @@ uv --version
 
 echo "--- :python: Installing dependencies"
 export UV_PYTHON=3.12
+# Buildkite runs jobs in a terminal, so uv would redraw progress bars into the log.
+export UV_NO_PROGRESS=1
 if [[ -f uv.lock ]]; then
   uv sync --locked
 else
