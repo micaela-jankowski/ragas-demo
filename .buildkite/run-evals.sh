@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a pinned, checksum-verified uv, installs the Python dependencies,
-# and runs the given script (default: the no-key smoke check).
+# and runs the given script with its arguments (default: the no-key smoke check).
 set -euo pipefail
 
 # Turn off Ragas's anonymous usage telemetry.
@@ -33,6 +33,6 @@ else
   uv sync
 fi
 
-script="${1:-evals/smoke.py}"
-echo "+++ :test_tube: Running ${script}"
-uv run python "${script}"
+if [[ $# -eq 0 ]]; then set -- evals/smoke.py; fi
+echo "+++ :test_tube: Running $*"
+uv run python "$@"

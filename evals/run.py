@@ -1,0 +1,165 @@
+"""Run one question set against one corpus version and score every answer.
+
+Usage: python evals/run.py <corpus> <question_set>     (e.g. v1 upgrade_impact)
+
+For each question, Claude Haiku answers from the corpus docs, then each metric in
+policy.yaml scores the answer. Writes results/<question_set>@<corpus>/scores.json
+and exits 0 (all passed), 1 (a gating metric failed or errored) or 2 (only
+advisory metrics failed).
+
+Needs ANTHROPIC_API_KEY in the environment.
+"""
+
+import asyncio
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import yaml
+from anthropic import AsyncAnthropic
+from ragas.llms import llm_factory
+from ragas.metrics.collections import FactualCorrectness, Faithfulness, StringPresence
+
+ROOT = Path(__file__).resolve().parent.parent
+POLICY = yaml.safe_load((ROOT / "evals" / "policy.yaml").read_text())
+JUDGE_MODEL = POLICY["judge"]["llm"]
+JUDGE_THINKING = {"type": POLICY["judge"]["thinking"]}
+ASSISTANT_MODEL = "claude-haiku-5-5"
+# Haiku 5.5 thinks by default, and thinking counts toward max_tokens, so it can
+# use up the budget before the answer is complete.
+ASSISTANT_THINKING = {"type": "disabled"}
+SYSTEM = (
+    "You are an upgrade assistant for plant engineers. Answer the question using only "
+    'the context below. If the context does not contain the answer, reply exactly "I don\'t know." '
+    "and nothing else. Only state what the context says; don't add your own conclusions, "
+    "such as why a step exists or what a check will show. Answer directly, starting with the "
+    "conclusion. Don't refer to \"the context\" or mention what it doesn't say. "
+    "Keep answers under 120 words."
+)
+IDK = "I don't know."
+CONCURRENCY = 3  # questions scored at the same time
+
+
+def outcome(rule: dict, score: float) -> str:
+    if math.isnan(score):
+        return "skipped"
+    if score >= rule["threshold"]:
+        return "passed"
+    return "failed" if rule["gate"] else "warned"
+
+
+async def faithfulness(judge, question: str, answer: str, context: str):
+    # The same two judge calls Faithfulness.ascore makes (ragas 0.4.4), run step
+    # by step so the statements the judge rejected can be reported.
+    metric = Faithfulness(llm=judge)
+    statements = await metric._create_statements(question, answer)
+    if not statements:
+        return float("nan"), None
+    verdicts = await metric._create_verdicts(statements, context)
+    rejected = [{"statement": v.statement, "reason": v.reason} for v in verdicts.statements if not v.verdict]
+    return metric._compute_score(verdicts), rejected or None
+
+
+async def score_question(q: dict, context: str, client: AsyncAnthropic, judge, skipped: set) -> dict:
+    msg = await client.messages.create(
+        model=ASSISTANT_MODEL,
+        max_tokens=400,
+        thinking=ASSISTANT_THINKING,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": f"Context:\n{context}\n\nQuestion: {q['question']}"}],
+    )
+    # Normalize curly apostrophes so "I don’t know." matches like "I don't know.".
+    answer = "".join(b.text for b in msg.content if b.type == "text").replace("\u2019", "'").strip()
+    result = {
+        "id": q["id"],
+        "question": q["question"],
+        "answer": answer,
+        "reference": q["reference"],
+        "assistant_tokens": {"input": msg.usage.input_tokens, "output": msg.usage.output_tokens},
+        "metrics": {},
+    }
+
+    for name, rule in POLICY["metrics"].items():
+        start = time.monotonic()
+        detail = None
+        try:
+            if name in skipped or (name == "faithfulness" and answer == IDK):
+                score = float("nan")
+            elif name == "faithfulness":
+                score, detail = await faithfulness(judge, q["question"], answer, context)
+            elif name == "must_mention":
+                presence = StringPresence()
+                missing = [t for t in q["must_mention"]
+                           if (await presence.ascore(reference=t, response=answer)).value != 1.0]
+                score = 1.0 - len(missing) / len(q["must_mention"])
+                detail = {"missing": missing} if missing else None
+            else:
+                metric = FactualCorrectness(llm=judge, mode=rule["mode"], name=name)
+                score = (await metric.ascore(response=answer, reference=q["reference"])).value
+            status = outcome(rule, score)
+        except Exception as e:  # a judge error leaves the score unknown, which fails the run
+            score, status, detail = float("nan"), "error", {"error": f"{type(e).__name__}: {e}"}
+        result["metrics"][name] = {
+            "score": None if math.isnan(score) else round(score, 3),
+            "status": status,
+            "gate": rule["gate"],
+            "detail": detail,
+            "seconds": round(time.monotonic() - start, 2),
+        }
+    return result
+
+
+async def main(corpus: str, set_name: str) -> int:
+    qs = yaml.safe_load((ROOT / "evals" / "question_sets" / f"{set_name}.yaml").read_text())
+    skipped = set(POLICY.get("skip", {}).get(set_name, []))
+    docs = [p.read_text() for p in sorted((ROOT / "corpus" / corpus).glob("*.md"))]
+    if not docs:
+        print(f"No docs found in corpus/{corpus}", file=sys.stderr)
+        return 1
+    context = "\n\n".join(docs)
+
+    # Guards: give up on a call after 60s and retry at most once.
+    client = AsyncAnthropic(timeout=60, max_retries=1)
+    judge = llm_factory(JUDGE_MODEL, provider="anthropic", client=client, thinking=JUDGE_THINKING)
+    limit = asyncio.Semaphore(CONCURRENCY)
+
+    async def one(q):
+        async with limit:
+            return await score_question(q, context, client, judge, skipped)
+
+    results = await asyncio.gather(*(one(q) for q in qs["questions"]))
+
+    out = ROOT / "results" / f"{set_name}@{corpus}" / "scores.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
+        "question_set": set_name, "owner": qs["owner"], "corpus": corpus,
+        "assistant_model": ASSISTANT_MODEL, "judge_model": JUDGE_MODEL, "results": results,
+    }, indent=2))
+
+    print(f"+++ :bar_chart: {set_name}@{corpus} (answers by {ASSISTANT_MODEL}, judged by {JUDGE_MODEL})")
+    for r in results:
+        problems = [m for m in r["metrics"].values() if m["status"] in ("failed", "warned", "error")]
+        print(f"\n{r['id']}")
+        for name, m in r["metrics"].items():
+            score = " n/a" if m["score"] is None else f"{m['score']:.2f}"
+            print(f"  {name:<18} {score}  {m['status'].upper()}")
+            if m["status"] in ("failed", "warned", "error") and m["detail"]:
+                print(f"      {m['detail']}")
+        if problems:
+            print(f"  answer: {r['answer']}")
+
+    statuses = [m["status"] for r in results for m in r["metrics"].values()]
+    tokens = [r["assistant_tokens"] for r in results]
+    print(f"\nAssistant calls: {sum(t['input'] for t in tokens)} input / {sum(t['output'] for t in tokens)} "
+          "output tokens. Judge usage isn't counted here; see Usage in the Claude Console.")
+    if "failed" in statuses or "error" in statuses:
+        return 1
+    return 2 if "warned" in statuses else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("Usage: python evals/run.py <corpus> <question_set>")
+    raise SystemExit(asyncio.run(main(sys.argv[1], sys.argv[2])))

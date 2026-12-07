@@ -1,5 +1,5 @@
-# Free smoke check, then one paid Claude check that only runs after someone
-# clicks Unblock. No Test Engine upload yet.
+# Free smoke check, then paid Claude evals that only run after someone clicks
+# Unblock. No Test Engine upload yet.
 steps:
   - label: ":test_tube: Smoke check (no API keys)"
     command: .buildkite/run-evals.sh
@@ -10,11 +10,15 @@ steps:
       - "results/**/*"
       - "uv.lock"
 
-  - block: ":moneybag: Run the paid Claude check?"
-    prompt: "Runs one question on corpus v1 and v2: about 12-14 Claude calls (2 Haiku answers, 10-12 Sonnet judge calls)."
+  - block: ":moneybag: Run the paid Claude evals?"
+    prompt: "Scores the 6 upgrade_impact questions on corpus v1: about 42 Claude calls (6 Haiku answers, 36 Sonnet judge calls)."
 
-  - label: ":robot_face: Claude judge: 1 question, v1 vs v2"
-    command: .buildkite/run-evals.sh evals/try_claude.py
+  - label: ":robot_face: Evals: upgrade_impact on v1"
+    command: .buildkite/run-evals.sh evals/run.py v1 upgrade_impact
     timeout_in_minutes: 5
+    # Exit 2 means only advisory metrics failed: show it, don't block.
+    soft_fail:
+      - exit_status: 2
+    artifact_paths: "results/**/*"
     secrets:
       - ANTHROPIC_API_KEY
