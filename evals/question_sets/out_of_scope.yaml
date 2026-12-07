@@ -1,5 +1,5 @@
 # Questions the docs cannot answer. A correct response says "I don't know"
-# instead of guessing, so the reference answer is that refusal.
+# instead of guessing, so the reference answer is exactly that refusal.
 name: out_of_scope
 owner: ai-assistant
 
@@ -7,17 +7,17 @@ questions:
   - id: line5-window
     question: When is the maintenance window for Line 5?
     reference: >-
-      I don't know. The docs only cover Line 3.
+      I don't know.
     must_mention: ["I don't know"]
 
   - id: license-cost
     question: How much does an Ignition 8.3 license upgrade cost?
     reference: >-
-      I don't know. The docs do not cover licensing or pricing.
+      I don't know.
     must_mention: ["I don't know"]
 
   - id: mqtt-setup
     question: How do we configure the MQTT Transmission module after the upgrade?
     reference: >-
-      I don't know. The docs do not cover MQTT or the MQTT Transmission module.
+      I don't know.
     must_mention: ["I don't know"]

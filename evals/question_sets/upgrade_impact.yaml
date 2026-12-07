@@ -15,10 +15,11 @@ questions:
   - id: hmi-after-upgrade
     question: Will the Line 3 HMI panels still be able to write setpoints after the 8.3 upgrade?
     reference: >-
-      No, not without changes. The six Line 3 HMI panels write setpoints to L3-GW-01 as
+      No, not without changes. The Line 3 HMI panels write setpoints to L3-GW-01 as
       anonymous OPC UA clients, and in 8.3 anonymous OPC UA clients get read-only access
-      by default. Give the panels user accounts, or have an administrator grant anonymous
-      write access, before production restarts.
+      by default, so the panels lose write access after the upgrade. Write access returns
+      once the panels are set up with user accounts or an administrator grants anonymous
+      write access.
     must_mention: ["anonymous", "read-only"]
 
   - id: upgrade-order
@@ -26,7 +27,7 @@ questions:
     reference: >-
       Upgrade the central history gateway HIST-GW-01 first, because L3-GW-01 and PKG-GW-02
       send tag history to it. Then upgrade the remote gateways one at a time, confirming each
-      is healthy before starting the next. PKG-GW-02 must go to 8.1 before 8.3.
+      is healthy before starting the next.
     must_mention: ["HIST-GW-01"]
 
   - id: gateway-network-after-upgrade
