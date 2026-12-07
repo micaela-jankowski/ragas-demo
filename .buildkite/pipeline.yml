@@ -11,7 +11,7 @@ steps:
       - "uv.lock"
 
   - block: ":moneybag: Run the paid Claude check?"
-    prompt: "Makes about 3 Claude Haiku calls for one question."
+    prompt: "Makes 3 Claude calls for one question: 1 Haiku answer and 2 Sonnet judge calls."
 
   - label: ":robot_face: Claude judge: 1 question"
     command: .buildkite/run-evals.sh evals/try_claude.py

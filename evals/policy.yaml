@@ -3,7 +3,9 @@
 #   0 = all passed, 1 = a gating metric failed, 2 = only advisory metrics failed.
 
 judge:
-  llm: claude-haiku-5-5
+  llm: claude-sonnet-5-5
+  # No up-front thinking, so the judge's JSON reply fits in its token cap.
+  thinking: between_tools
 
 # A score at or above the threshold passes.
 # gate: true fails the build; gate: false only soft-fails it.
