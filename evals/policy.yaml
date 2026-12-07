@@ -14,11 +14,10 @@ metrics:
     threshold: 0.8
     gate: true
   factual_recall:      # covers the facts in the reference answer
-    mode: recall
     threshold: 0.6
     gate: true
   factual_precision:   # adds nothing beyond the reference answer (true extras
-    mode: precision    # are fine, so this only warns; faithfulness catches made-up facts)
+                       # are fine, so this only warns; faithfulness catches made-up facts)
     threshold: 0.6
     gate: false
   must_mention:        # every must_mention term appears in the answer

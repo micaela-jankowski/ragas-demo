@@ -11,10 +11,14 @@ steps:
       - "uv.lock"
 
   - block: ":moneybag: Run the paid Claude evals?"
-    prompt: "Scores the 6 upgrade_impact questions on corpus v1: about 42 Claude calls (6 Haiku answers, 36 Sonnet judge calls)."
+    prompt: "Scores the 6 upgrade_impact questions on corpus v1 and v2 (one job each): up to about 84 Claude calls (12 Haiku answers, up to 72 Sonnet judge calls)."
 
-  - label: ":robot_face: Evals: upgrade_impact on v1"
-    command: .buildkite/run-evals.sh evals/run.py v1 upgrade_impact
+  # One step that Buildkite expands into one job per corpus version, run in parallel.
+  - label: ":robot_face: Evals: upgrade_impact on {{matrix.corpus}}"
+    command: .buildkite/run-evals.sh evals/run.py {{matrix.corpus}} upgrade_impact
+    matrix:
+      setup:
+        corpus: [v1, v2]
     timeout_in_minutes: 5
     # Exit 2 means only advisory metrics failed: show it, don't block.
     soft_fail:

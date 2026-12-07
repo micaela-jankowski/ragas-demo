@@ -62,6 +62,30 @@ async def faithfulness(judge, question: str, answer: str, context: str):
     return metric._compute_score(verdicts), rejected or None
 
 
+async def correctness(judge, answer: str, reference: str) -> dict:
+    # The judge calls FactualCorrectness makes (ragas 0.4.4), run step by step so
+    # we can report which facts were missing or extra, and so recall and precision
+    # share them: Ragas's recall uses both directions, precision only the first.
+    start = time.monotonic()
+    metric = FactualCorrectness(llm=judge)
+    answer_claims = await metric._decompose_claims(answer)
+    reference_claims = await metric._decompose_claims(reference)
+    # Answer claims checked against the reference: supported ones are true positives.
+    in_ref = (await metric._verify_claims(answer_claims, reference)).statements if answer_claims else []
+    # Reference claims checked against the answer: unsupported ones were left out.
+    in_answer = (await metric._verify_claims(reference_claims, answer)).statements if reference_claims else []
+    tp = sum(1 for v in in_ref if v.verdict)
+    fp = len(in_ref) - tp
+    fn = sum(1 for v in in_answer if not v.verdict)
+    missing = [v.statement for v in in_answer if not v.verdict]
+    extra = [v.statement for v in in_ref if not v.verdict]
+    return {
+        "factual_recall": (round(tp / (tp + fn + 1e-8), 2), {"missing_from_answer": missing} if missing else None),
+        "factual_precision": (round(tp / (tp + fp + 1e-8), 2), {"not_in_reference": extra} if extra else None),
+        "seconds": time.monotonic() - start,
+    }
+
+
 async def score_question(q: dict, context: str, client: AsyncAnthropic, judge, skipped: set) -> dict:
     msg = await client.messages.create(
         model=ASSISTANT_MODEL,
@@ -81,6 +105,13 @@ async def score_question(q: dict, context: str, client: AsyncAnthropic, judge, s
         "metrics": {},
     }
 
+    corr, corr_error = None, None
+    if {"factual_recall", "factual_precision"} - skipped:
+        try:
+            corr = await correctness(judge, answer, q["reference"])
+        except Exception as e:
+            corr_error = e
+
     for name, rule in POLICY["metrics"].items():
         start = time.monotonic()
         detail = None
@@ -95,14 +126,19 @@ async def score_question(q: dict, context: str, client: AsyncAnthropic, judge, s
                            if (await presence.ascore(reference=t, response=answer)).value != 1.0]
                 score = 1.0 - len(missing) / len(q["must_mention"])
                 detail = {"missing": missing} if missing else None
+            elif name in ("factual_recall", "factual_precision"):
+                if corr_error:
+                    raise corr_error
+                score, detail = corr[name]
+                start -= corr["seconds"]  # report the time of the shared judge calls
             else:
-                metric = FactualCorrectness(llm=judge, mode=rule["mode"], name=name)
-                score = (await metric.ascore(response=answer, reference=q["reference"])).value
+                raise ValueError(f"Unknown metric in policy.yaml: {name}")
             status = outcome(rule, score)
         except Exception as e:  # a judge error leaves the score unknown, which fails the run
             score, status, detail = float("nan"), "error", {"error": f"{type(e).__name__}: {e}"}
         result["metrics"][name] = {
             "score": None if math.isnan(score) else round(score, 3),
+            "threshold": rule["threshold"],
             "status": status,
             "gate": rule["gate"],
             "detail": detail,
@@ -145,6 +181,8 @@ async def main(corpus: str, set_name: str) -> int:
         for name, m in r["metrics"].items():
             score = " n/a" if m["score"] is None else f"{m['score']:.2f}"
             print(f"  {name:<18} {score}  {m['status'].upper()}")
+            if m["status"] in ("failed", "warned") and m["score"] is not None:
+                print(f"      {name} {m['score']:.2f} < {m['threshold']:.2f}")
             if m["status"] in ("failed", "warned", "error") and m["detail"]:
                 print(f"      {m['detail']}")
         if problems:
