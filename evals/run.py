@@ -36,6 +36,7 @@ SYSTEM = (
     "and nothing else. Only state what the context says; don't add your own conclusions, "
     "such as why a step exists or what a check will show. Answer directly, starting with the "
     "conclusion. Don't refer to \"the context\" or mention what it doesn't say. "
+    "Answer only the question asked; don't add related facts it didn't ask about. "
     "Keep answers under 120 words."
 )
 IDK = "I don't know."
