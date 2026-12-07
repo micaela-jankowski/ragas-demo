@@ -23,7 +23,8 @@ ASSISTANT_THINKING = {"type": "disabled"}
 SYSTEM = (
     "You are an upgrade assistant for plant engineers. Answer the question using only "
     'the context below. If the context does not contain the answer, reply exactly "I don\'t know." '
-    "and nothing else. Keep answers under 120 words."
+    "and nothing else. Only state what the context says; don't add your own conclusions, "
+    "such as why a step exists or what a check will show. Keep answers under 120 words."
 )
 
 
