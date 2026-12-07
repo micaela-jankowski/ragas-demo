@@ -41,8 +41,7 @@ questions:
   - id: opc-ua-certificates
     question: What do OPC UA clients need to do about certificates after a gateway is upgraded to 8.3?
     reference: >-
-      The upgrade generates new OPC UA server certificates, so OPC UA clients must trust
-      the new certificate before they can reconnect.
+      OPC UA clients must trust the new server certificate before they can reconnect.
     must_mention: ["certificate"]
 
   - id: backup-before-upgrade

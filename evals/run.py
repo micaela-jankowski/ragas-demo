@@ -4,15 +4,19 @@ Usage: python evals/run.py <corpus> <question_set>     (e.g. v1 upgrade_impact)
 
 For each question, Claude Haiku answers from the corpus docs, then each metric in
 policy.yaml scores the answer. Writes results/<question_set>@<corpus>/scores.json
-and exits 0 (all passed), 1 (a gating metric failed or errored) or 2 (only
-advisory metrics failed).
+and annotation.md, posts the annotation to the Buildkite build page, and exits
+0 (all passed), 1 (a gating metric failed or errored) or 2 (only advisory
+metrics failed).
 
 Needs ANTHROPIC_API_KEY in the environment.
 """
 
 import asyncio
+import html
 import json
 import math
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -63,15 +67,18 @@ async def faithfulness(judge, question: str, answer: str, context: str):
     return metric._compute_score(verdicts), rejected or None
 
 
-async def correctness(judge, answer: str, reference: str) -> dict:
+async def correctness(judge, question: str, answer: str, reference: str) -> dict:
     # The judge calls FactualCorrectness makes (ragas 0.4.4), run step by step so
     # we can report which facts were missing or extra, with the judge's reasons.
     start = time.monotonic()
     metric = FactualCorrectness(llm=judge)
     answer_claims = await metric._decompose_claims(answer)
     reference_claims = await metric._decompose_claims(reference)
-    # Check A: each answer claim against the reference.
-    in_ref = (await metric._verify_claims(answer_claims, reference)).statements if answer_claims else []
+    # Check A: each answer claim against the question and reference. Our change from
+    # Ragas, which uses the reference alone: an answer that repeats the question's
+    # own context ("after the 8.3 upgrade", gateway names) isn't counted as an extra.
+    question_and_reference = f"Question: {question}\n\nReference answer: {reference}"
+    in_ref = (await metric._verify_claims(answer_claims, question_and_reference)).statements if answer_claims else []
     # Check B: each reference fact against the answer.
     in_answer = (await metric._verify_claims(reference_claims, answer)).statements if reference_claims else []
 
@@ -115,7 +122,7 @@ async def score_question(q: dict, context: str, client: AsyncAnthropic, judge, s
     corr, corr_error = None, None
     if {"factual_recall", "factual_precision"} - skipped:
         try:
-            corr = await correctness(judge, answer, q["reference"])
+            corr = await correctness(judge, q["question"], answer, q["reference"])
         except Exception as e:
             corr_error = e
 
@@ -200,9 +207,71 @@ async def main(corpus: str, set_name: str) -> int:
     tokens = [r["assistant_tokens"] for r in results]
     print(f"\nAssistant calls: {sum(t['input'] for t in tokens)} input / {sum(t['output'] for t in tokens)} "
           "output tokens. Judge usage isn't counted here; see Usage in the Claude Console.")
-    if "failed" in statuses or "error" in statuses:
-        return 1
-    return 2 if "warned" in statuses else 0
+    code = 1 if ("failed" in statuses or "error" in statuses) else 2 if "warned" in statuses else 0
+
+    body = annotation(set_name, corpus, qs["owner"], results, code)
+    (out.parent / "annotation.md").write_text(body)
+    if shutil.which("buildkite-agent"):
+        # One annotation per question set and corpus, so matrix jobs don't overwrite each other.
+        style = {0: "success", 1: "error", 2: "warning"}[code]
+        subprocess.run(["buildkite-agent", "annotate", "--context", f"evals-{set_name}-{corpus}",
+                        "--style", style], input=body, text=True, check=False)
+    return code
+
+
+ICONS = {"passed": "✅", "warned": "⚠️", "failed": "❌", "skipped": "➖", "error": "💥"}
+
+
+def annotation(set_name: str, corpus: str, owner: str, results: list, code: int) -> str:
+    """Markdown for the build page: a score table, then the judging behind each problem."""
+    esc = html.escape  # answers and judge reasons are model output; render them as text
+    verdict = {0: "✅ passed", 1: "❌ failed", 2: "⚠️ passed with warnings"}[code]
+    names = list(POLICY["metrics"])
+    lines = [
+        f"### {set_name} on corpus `{corpus}`: {verdict}",
+        "",
+        f"Owner: `{owner}` · answers by `{ASSISTANT_MODEL}` · judged by `{JUDGE_MODEL}` via Ragas · "
+        "❌ fails the build, ⚠️ advisory only (see `evals/policy.yaml`)",
+        "",
+        "| Question | " + " | ".join(names) + " |",
+        "|---|" + "---|" * len(names),
+    ]
+    for r in results:
+        cells = []
+        for name in names:
+            m = r["metrics"][name]
+            score = "n/a" if m["score"] is None else f"{m['score']:.2f}"
+            cells.append(f"{ICONS[m['status']]} {score}")
+        lines.append(f"| `{r['id']}` | " + " | ".join(cells) + " |")
+
+    for r in results:
+        problems = {n: m for n, m in r["metrics"].items() if m["status"] in ("failed", "warned", "error")}
+        if not problems:
+            continue
+        summary = ", ".join(f"{ICONS[m['status']]} {n}" for n, m in problems.items())
+        lines += ["", f"<details><summary><code>{esc(r['id'])}</code>: {summary}</summary>", "",
+                  f"**Question:** {esc(r['question'])}", "",
+                  f"**Answer:** {esc(r['answer'])}", "",
+                  f"**Reference:** {esc(r['reference'])}", ""]
+        for name, m in problems.items():
+            if m["status"] == "error":
+                lines.append(f"- **{name}**: judge error: {esc(m['detail']['error'])}")
+                continue
+            lines.append(f"- **{name}** {m['score']:.2f} < {m['threshold']:.2f}")
+            detail = m["detail"] or {}
+            if name == "faithfulness":
+                for v in detail:
+                    lines.append(f"  - Not supported by the docs: {esc(v['statement'])}  \n    *Judge:* {esc(v['reason'])}")
+            elif name == "factual_recall":
+                for v in detail.get("missing_from_answer", []):
+                    lines.append(f"  - Missing from the answer: {esc(v['fact'])}  \n    *Judge:* {esc(v['reason'])}")
+            elif name == "factual_precision":
+                for v in detail.get("not_in_reference", []):
+                    lines.append(f"  - Not in the reference: {esc(v['claim'])}  \n    *Judge:* {esc(v['reason'])}")
+            elif name == "must_mention":
+                lines.append(f"  - Missing words: {esc(', '.join(detail.get('missing', [])))}")
+        lines += ["", "</details>"]
+    return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":
