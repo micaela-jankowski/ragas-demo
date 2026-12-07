@@ -3,8 +3,9 @@
 Usage: python evals/run.py <corpus> <question_set>     (e.g. v1 upgrade_impact)
 
 For each question, Claude Haiku answers from the corpus docs, then each metric in
-policy.yaml scores the answer. Writes results/<question_set>@<corpus>/scores.json
-and annotation.md, posts the annotation to the Buildkite build page, and exits
+policy.yaml scores the answer. Writes results/<question_set>@<corpus>/scores.json,
+buildkite-tests.json (Test Engine format) and annotation.md, posts the
+annotation to the Buildkite build page, and exits
 0 (all passed), 1 (a gating metric failed or errored) or 2 (only advisory
 metrics failed).
 
@@ -157,6 +158,7 @@ async def score_question(q: dict, context: str, client: AsyncAnthropic, judge, s
             "gate": rule["gate"],
             "detail": detail,
             "seconds": round(time.monotonic() - start, 2),
+            "start_at": start,
         }
     return result
 
@@ -209,6 +211,9 @@ async def main(corpus: str, set_name: str) -> int:
           "output tokens. Judge usage isn't counted here; see Usage in the Claude Console.")
     code = 1 if ("failed" in statuses or "error" in statuses) else 2 if "warned" in statuses else 0
 
+    tests = buildkite_tests(set_name, corpus, qs["owner"], results)
+    (out.parent / "buildkite-tests.json").write_text(json.dumps(tests, indent=2))
+
     body = annotation(set_name, corpus, qs["owner"], results, code)
     (out.parent / "annotation.md").write_text(body)
     if shutil.which("buildkite-agent"):
@@ -217,6 +222,64 @@ async def main(corpus: str, set_name: str) -> int:
         subprocess.run(["buildkite-agent", "annotate", "--context", f"evals-{set_name}-{corpus}",
                         "--style", style], input=body, text=True, check=False)
     return code
+
+
+TEST_ENGINE_RESULT = {"passed": "passed", "warned": "passed", "failed": "failed",
+                      "skipped": "skipped", "error": "unknown"}
+
+
+def buildkite_tests(set_name: str, corpus: str, owner: str, results: list) -> list:
+    """Buildkite Test Engine JSON: one test per question × metric.
+
+    Advisory warnings are reported as passed with an `advisory: warned` tag, since
+    Test Engine has no warning result and they don't fail the build.
+    """
+    tests = []
+    for r in results:
+        for name, m in r["metrics"].items():
+            score = "n/a" if m["score"] is None else f"{m['score']:.2f}"
+            test = {
+                # The corpus is in the scope so v1 and v2 results are separate tests.
+                "scope": f"{set_name}@{corpus} › {r['id']}",
+                "name": name,
+                "location": f"evals/question_sets/{set_name}.yaml",
+                "file_name": f"evals/question_sets/{set_name}.yaml",
+                "result": TEST_ENGINE_RESULT[m["status"]],
+                "history": {"start_at": m["start_at"], "end_at": m["start_at"] + m["seconds"],
+                            "duration": m["seconds"]},
+                "tags": {
+                    "metric": name, "gate": "gating" if m["gate"] else "advisory",
+                    "question_set": set_name, "corpus": corpus, "owner": owner,
+                    "judge_model": JUDGE_MODEL, "assistant_model": ASSISTANT_MODEL, "score": score,
+                    **({"advisory": "warned"} if m["status"] == "warned" else {}),
+                },
+            }
+            if m["status"] in ("failed", "error"):
+                test["failure_reason"] = (f"{name}: judge error" if m["status"] == "error"
+                                          else f"{name} {m['score']:.2f} < {m['threshold']:.2f}")
+                lines = [f"Question: {r['question']}", f"Answer: {r['answer']}", f"Reference: {r['reference']}"]
+                lines += detail_lines(name, m)
+                test["failure_expanded"] = [{"expanded": lines, "backtrace": []}]
+            tests.append(test)
+    return tests
+
+
+def detail_lines(name: str, m: dict) -> list:
+    """The judging behind a failed or warned metric, as plain-text lines."""
+    if m["status"] == "error":
+        return [f"Judge error: {m['detail']['error']}"]
+    detail = m["detail"] or {}
+    if name == "faithfulness":
+        return [f"Not supported by the docs: {v['statement']} (judge: {v['reason']})" for v in detail]
+    if name == "factual_recall":
+        return [f"Missing from the answer: {v['fact']} (judge: {v['reason']})"
+                for v in detail.get("missing_from_answer", [])]
+    if name == "factual_precision":
+        return [f"Not in the reference: {v['claim']} (judge: {v['reason']})"
+                for v in detail.get("not_in_reference", [])]
+    if name == "must_mention":
+        return [f"Missing words: {', '.join(detail.get('missing', []))}"]
+    return []
 
 
 ICONS = {"passed": "✅", "warned": "⚠️", "failed": "❌", "skipped": "➖", "error": "💥"}
@@ -254,22 +317,9 @@ def annotation(set_name: str, corpus: str, owner: str, results: list, code: int)
                   f"**Answer:** {esc(r['answer'])}", "",
                   f"**Reference:** {esc(r['reference'])}", ""]
         for name, m in problems.items():
-            if m["status"] == "error":
-                lines.append(f"- **{name}**: judge error: {esc(m['detail']['error'])}")
-                continue
-            lines.append(f"- **{name}** {m['score']:.2f} < {m['threshold']:.2f}")
-            detail = m["detail"] or {}
-            if name == "faithfulness":
-                for v in detail:
-                    lines.append(f"  - Not supported by the docs: {esc(v['statement'])}  \n    *Judge:* {esc(v['reason'])}")
-            elif name == "factual_recall":
-                for v in detail.get("missing_from_answer", []):
-                    lines.append(f"  - Missing from the answer: {esc(v['fact'])}  \n    *Judge:* {esc(v['reason'])}")
-            elif name == "factual_precision":
-                for v in detail.get("not_in_reference", []):
-                    lines.append(f"  - Not in the reference: {esc(v['claim'])}  \n    *Judge:* {esc(v['reason'])}")
-            elif name == "must_mention":
-                lines.append(f"  - Missing words: {esc(', '.join(detail.get('missing', [])))}")
+            head = "judge error" if m["status"] == "error" else f"{m['score']:.2f} < {m['threshold']:.2f}"
+            lines.append(f"- **{name}** {head}")
+            lines += [f"  - {esc(line)}" for line in detail_lines(name, m)]
         lines += ["", "</details>"]
     return "\n".join(lines) + "\n"
 

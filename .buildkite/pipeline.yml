@@ -1,5 +1,5 @@
 # Free smoke check, then paid Claude evals that only run after someone clicks
-# Unblock. No Test Engine upload yet.
+# Unblock, then an upload of the results to Test Engine.
 steps:
   - label: ":test_tube: Smoke check (no API keys)"
     command: .buildkite/run-evals.sh
@@ -26,3 +26,21 @@ steps:
     artifact_paths: "results/**/*"
     secrets:
       - ANTHROPIC_API_KEY
+
+  # Upload results to Test Engine even when an eval job failed. This runs as its
+  # own job so the plugin and the Test Engine token never share a job with the
+  # Anthropic key.
+  - wait: ~
+    continue_on_failure: true
+
+  - label: ":test_tube: Upload eval results to Test Engine"
+    command: buildkite-agent artifact download "results/*/buildkite-tests.json" .
+    timeout_in_minutes: 5
+    secrets:
+      - RAGAS_DEMO_TEST_ENGINE_TOKEN
+    plugins:
+      - test-collector#v1.12.0:
+          files: "results/*/buildkite-tests.json"
+          format: json
+          api-token-env-name: RAGAS_DEMO_TEST_ENGINE_TOKEN
+          annotation-link: true
