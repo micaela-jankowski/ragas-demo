@@ -6,6 +6,9 @@ judge:
   llm: claude-sonnet-5-5
   # No up-front thinking, so the judge's JSON reply fits in its token cap.
   thinking: between_tools
+  # Cap on each judge reply. Ragas defaults to 1024, which long answers with
+  # many statements can exceed. You pay only for tokens actually used.
+  max_tokens: 4096
 
 # A score at or above the threshold passes.
 # gate: true fails the build; gate: false only soft-fails it.

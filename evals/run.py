@@ -159,7 +159,8 @@ async def main(corpus: str, set_name: str) -> int:
 
     # Guards: give up on a call after 60s and retry at most once.
     client = AsyncAnthropic(timeout=60, max_retries=1)
-    judge = llm_factory(JUDGE_MODEL, provider="anthropic", client=client, thinking=JUDGE_THINKING)
+    judge = llm_factory(JUDGE_MODEL, provider="anthropic", client=client, thinking=JUDGE_THINKING,
+                        max_tokens=POLICY["judge"]["max_tokens"])
     limit = asyncio.Semaphore(CONCURRENCY)
 
     async def one(q):
