@@ -65,24 +65,30 @@ async def faithfulness(judge, question: str, answer: str, context: str):
 
 async def correctness(judge, answer: str, reference: str) -> dict:
     # The judge calls FactualCorrectness makes (ragas 0.4.4), run step by step so
-    # we can report which facts were missing or extra, and so recall and precision
-    # share them: Ragas's recall uses both directions, precision only the first.
+    # we can report which facts were missing or extra, with the judge's reasons.
     start = time.monotonic()
     metric = FactualCorrectness(llm=judge)
     answer_claims = await metric._decompose_claims(answer)
     reference_claims = await metric._decompose_claims(reference)
-    # Answer claims checked against the reference: supported ones are true positives.
+    # Check A: each answer claim against the reference.
     in_ref = (await metric._verify_claims(answer_claims, reference)).statements if answer_claims else []
-    # Reference claims checked against the answer: unsupported ones were left out.
+    # Check B: each reference fact against the answer.
     in_answer = (await metric._verify_claims(reference_claims, answer)).statements if reference_claims else []
-    tp = sum(1 for v in in_ref if v.verdict)
-    fp = len(in_ref) - tp
-    fn = sum(1 for v in in_answer if not v.verdict)
-    missing = [v.statement for v in in_answer if not v.verdict]
-    extra = [v.statement for v in in_ref if not v.verdict]
+
+    # Precision uses Ragas's formula: supported answer claims / all answer claims.
+    supported = sum(1 for v in in_ref if v.verdict)
+    precision = supported / len(in_ref) if in_ref else 0.0
+    # Recall is our own rule, not Ragas's: reference facts covered / all reference
+    # facts, from check B only. Ragas's recall mixes in check A, so a judge slip on
+    # the answer's claims could zero recall even when every reference fact is covered.
+    covered = sum(1 for v in in_answer if v.verdict)
+    recall = covered / len(in_answer) if in_answer else 0.0
+
+    missing = [{"fact": v.statement, "reason": v.reason} for v in in_answer if not v.verdict]
+    extra = [{"claim": v.statement, "reason": v.reason} for v in in_ref if not v.verdict]
     return {
-        "factual_recall": (round(tp / (tp + fn + 1e-8), 2), {"missing_from_answer": missing} if missing else None),
-        "factual_precision": (round(tp / (tp + fp + 1e-8), 2), {"not_in_reference": extra} if extra else None),
+        "factual_recall": (round(recall, 2), {"missing_from_answer": missing} if missing else None),
+        "factual_precision": (round(precision, 2), {"not_in_reference": extra} if extra else None),
         "seconds": time.monotonic() - start,
     }
 
