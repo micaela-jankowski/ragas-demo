@@ -35,4 +35,3 @@ skip:
 # from baselines/main.json.
 regression_tolerance: 0.1
 
-# comment
